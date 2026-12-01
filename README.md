@@ -12,6 +12,7 @@ same machine, signed in (`claude`, then `/login`).
 ```sh
 # Install
 uv tool install git+https://github.com/ThatCrispyToast/codex-remote-control
+codex mcp add codex-rc -- codex-rc --mcp   # lets Codex send you files
 ```
 ```sh
 # In Codex
@@ -26,7 +27,7 @@ Open the link it prints, or pick the session under **Remote Control** in Claude.
 - Commands, edits and approval requests in the chat, and Codex's questions to
   answer there
 - Changes and Files panels, `@` file mentions, attachments, `/btw` side questions
-- Files from Codex in the chat, to open or download ([one line to set up](#files-from-codex))
+- Files from Codex in the chat, to open or download
 - Slash commands: a fresh thread, ending the session, model, reasoning effort,
   Fast mode, compaction, review, background terminals
 - Terminal and Claude on the same thread at once
