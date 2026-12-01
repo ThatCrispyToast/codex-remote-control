@@ -12,7 +12,7 @@ same machine, signed in (`claude`, then `/login`).
 ```sh
 # Install
 uv tool install git+https://github.com/ThatCrispyToast/codex-remote-control
-codex mcp add codex-rc -- codex-rc --mcp   # lets Codex send you files
+codex mcp add codex-rc -- codex-rc --mcp   # enables file sending
 ```
 ```sh
 # In Codex
