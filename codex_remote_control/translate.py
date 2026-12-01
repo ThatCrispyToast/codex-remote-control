@@ -112,6 +112,23 @@ def user_input(message: Event, attached: list[dict] | None = None) -> list[dict]
     return out
 
 
+def remote_control_note(on: bool, *, files: bool) -> dict:
+    """What Codex's model is told as its session goes on Remote Control and
+    off it, as Claude Code tells Claude when a session can be followed from
+    another device: a developer message, for the thread's history
+    (`thread/inject_items`). ``files``: Codex has `send_file`."""
+    if not on:
+        text = "This session is off Remote Control: the user no longer follows it from the Claude app."
+    else:
+        text = (
+            "This session is on Remote Control: the user can follow it from the Claude app on another device, "
+            "a phone or a browser, and write to you from there. A path on this machine opens nothing there."
+        )
+        if files:
+            text += f" To put a file in front of them (a report, a plot, a screenshot, a built artifact), send it with {mcp.TOOL}."
+    return {"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]}
+
+
 # -- thread items as tool calls -----------------------------------------------
 def shell_script(command: str) -> str:
     """The script inside Codex's `bash -lc '…'` wrapper: what a person would

@@ -65,9 +65,12 @@ codex-rc --stop --thread <thread-id>   # stop that one
 
 - A new session starts with the thread's latest turns: up to 30, fewer when they
   are long.
-- Closing the terminal leaves the session up. `codex resume` rejoins it. A new
-  thread given a name takes it in Codex too, which lets `codex resume` join it
-  before its first turn.
+- Closing the terminal leaves the session up. `codex resume` rejoins it, even
+  a new thread before its first turn. A new thread given a name takes it in
+  Codex too.
+- Codex is told when its thread goes on Remote Control and when it comes off,
+  in a note only its model sees, so it knows you may be reading on another
+  device.
 - `--remote` serves from an app-server of your own
   (`codex app-server --listen unix://PATH`) instead of Codex's shared one; a TUI
   joins it with `codex --remote unix://PATH`. `$CODEX_RC_REMOTE` sets the
@@ -94,14 +97,14 @@ codex mcp add codex-rc -- codex-rc --mcp   # once
 ```
 
 That gives Codex a `send_file` tool, in the sessions started from then on. Ask
-for a file ("send me the plot") and it arrives in the chat as a card to open or
-download, a picture as a picture. Claude Code's own sessions send files the
-same way.
+to see a file ("show me the plot") and it arrives in the chat as a card to
+open or download. Claude Code's own sessions send files the same way.
 
 - The server's name has to be `codex-rc`: the bridge knows the tool by it.
 - Codex runs the tool without asking, in every mode, as it reads a file
   without asking.
-- A file is uploaded to your Claude account's file store. Up to 30 MiB.
+- A file is uploaded to your Claude account's file store, up to 30 MiB. PNG,
+  JPEG, GIF and WebP show as pictures, anything else (an SVG too) as a file.
 - In Claude on the web a picture opens from that upload. Any other file opens
   from this machine, so one outside the thread's directory can be downloaded
   but not opened there.

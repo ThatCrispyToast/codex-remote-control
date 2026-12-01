@@ -42,7 +42,7 @@ from claude_rc import (
     worker_tool_result,
 )
 
-from . import background, translate, workspace
+from . import background, mcp, translate, workspace
 from .appserver import AppServer, AppServerClosed, AppServerError, resume_command
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,8 @@ _THINK_AFTER_S = 1.0
 _COMPACTING_EVERY_S = 30.0
 # What a tool call and a turn still open when the bridge is stopped end as.
 _LEFT = "Remote Control was stopped before this finished."
+# How long Codex is given to take a note for its model. A stop waits on the last.
+_NOTE_S = 5.0
 # What a command that needs the thread to itself answers while a turn runs.
 _BUSY = "Codex is in the middle of a turn. Try again when it is done."
 # The settings a thread started by `/clear` takes from the one it follows, as
@@ -212,6 +214,7 @@ class Bridge:
         self.mcp = self._mcp_servers()
         self._announce()
         self._adopt_running_turn()
+        self._tell_codex(on=True)
         self._pump("rc", self.worker.events())
         try:
             while True:
@@ -221,6 +224,8 @@ class Bridge:
         except (KeyboardInterrupt, Exited):
             self._leave()
             raise
+        finally:
+            self._tell_codex(on=False)  # however it stopped, if Codex is there to tell
 
     def _pump(self, source: str, items: Iterable) -> None:
         def pump() -> None:
@@ -480,6 +485,27 @@ class Bridge:
             self.mcp = servers
             self._announce()
 
+    @property
+    def sends_files(self) -> bool:
+        """Whether Codex has `send_file`: the MCP server `codex mcp add` gave
+        it, unless that failed to start."""
+        return any(s["name"] == mcp.SERVER and s["status"] in ("connected", "pending") for s in self.mcp)
+
+    def _tell_codex(self, *, on: bool) -> None:
+        """Tell Codex's model the session is on Remote Control, or off it:
+        a note in the thread's history, which nothing shows. A resumed thread
+        keeps it and a compaction drops it. One sent mid-turn goes in before
+        the turn's next request. A bridge that dies says nothing, and then
+        `send_file`'s refusal is what tells the model."""
+        try:
+            self.codex.request("thread/inject_items", {
+                "threadId": self.thread_id, "items": [translate.remote_control_note(on, files=self.sends_files)],
+            }, timeout=_NOTE_S)
+        except AppServerClosed:
+            pass  # Codex is gone, and its thread with it
+        except (AppServerError, TimeoutError) as e:
+            log.warning("could not tell Codex the session is %s Remote Control: %s", "on" if on else "off", e)
+
     def _note(self, text: str) -> None:
         """Say something in the transcript that no message asked for."""
         self._send(self._aside(text))
@@ -698,12 +724,14 @@ class Bridge:
         if self.name:  # which also writes it to disk, where a terminal can join it
             self.codex.request("thread/name/set", {"threadId": thread["id"], "name": self.name})
             thread["name"] = self.name
+        self._tell_codex(on=False)  # of the thread left
         try:
             self.codex.request("thread/unsubscribe", {"threadId": left})
         except AppServerError as e:
             log.debug("could not leave the last thread: %s", e)
         self._take(opened)
         self.settings.update(carried)
+        self._tell_codex(on=True)
         self._send(worker_conversation_reset(self.thread_id, user_message_uuid=message.id))
         self.worker.report_metadata(context_usage=None)
         if self.follow_name:  # titled after a thread that is no longer the session's
@@ -960,6 +988,7 @@ class Bridge:
             after = self.usage if self.usage is not before else None  # reported since, or not known
             self._send(translate.compaction_over(True), translate.compact_boundary(trigger, before, after))
             self.last_text = "Context compacted."
+            self._tell_codex(on=True)  # the compaction dropped the note that said so
             return
         if kind == "userMessage" and self.own_prompt:
             return  # what Codex makes of a command typed in the app, which shows there as typed

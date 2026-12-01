@@ -57,9 +57,9 @@ what neither the README nor the code will tell you.
   or without `--remote`, looks for the thread's rollout file, and for a new
   thread nobody has written to it answers "no rollout found for thread id",
   even while another client holds the thread loaded. `thread/name/set` writes
-  it, which is why a new thread given a name is named at once.
-  `thread/metadata/update` takes no empty patch, so an unnamed new thread
-  can be joined only after its first turn.
+  it (a new thread given a name is named at once), and so does
+  `thread/inject_items`, which the bridge sends every thread it serves.
+  `thread/metadata/update` takes no empty patch.
 - **What a session runs, the app-server runs.** `!` commands and the model's
   commands are children of the app-server process: its cgroup, and its
   environment with the login shell's PATH on top, never the TUI's. With the
@@ -129,6 +129,16 @@ what neither the README nor the code will tell you.
 - `codex mcp add` writes the server to `~/.codex/config.toml`. A running
   app-server gives it to the threads started after that. A thread already
   loaded answers "unknown MCP server" until `config/mcpServer/reload`.
+- **`thread/inject_items` adds to what the model reads, and to nothing
+  else** (0.172.0; 0.170.0 has it). It takes raw Responses API items, a
+  developer message say, and answers `{}`. Nothing is notified and no thread
+  item is made, so neither a TUI nor `thread/read` shows them. They are saved
+  in the rollout, and a resumed thread has them. Sent mid-turn they wait as
+  pending input, as a steer does, and go in before the turn's next model
+  request. A compaction drops them, unless an item is sent wrapped as
+  `{"item": …, "retention": "always"}` (which also hands it to the agents
+  the thread spawns) or the under-development
+  `retain_client_developer_messages` feature is on.
 - The TUI's own `/new` and `/clear` move that TUI to a new thread. Nothing in
   the app-server moves a TUI from outside, so a terminal on the thread stays
   on the old one after the bridge's `/clear`.
@@ -203,7 +213,9 @@ what neither the README nor the code will tell you.
   Outputs. A picture opens from the upload. Any other file opens in the file
   viewer, which asks for it by its path (`read_file`): one outside the
   thread's directory reads "Can't read this file" there and still downloads.
-  A call that failed reads "Sending file Failed".
+  A call that failed reads "Sending file Failed". Only PNG, JPEG, GIF and
+  WebP go up as pictures. An SVG sent as one is refused ("Error processing
+  image"), so claude-rc-api sends any other picture as a plain file.
 - Attached files arrive as `file_attachments` on the user message, to be
   fetched with the account's login (`download_file`).
 - "Always allow" shows on a card only for a `permission_suggestions` rule
@@ -279,6 +291,11 @@ what neither the README nor the code will tell you.
   named in the thread: the `send_file` item's result holds the upload's id.
   The bridge keeps nothing of it, and writes the card again from the item
   wherever it reads the thread.
+- A thread's history tells its model whether it is on Remote Control: a
+  developer note the bridge adds as it starts serving the thread, again
+  after each compaction (which drops it), and as it stops, and on `/clear`
+  to both threads. A bridge that dies leaves "on" standing.
+  `send_file` looks for the bridge itself, and says when there is none.
 - What a wrapper reads is on stdout: `thread <id>  (<directory>)` first and
   again after each `/clear`, and `exit     typed in the app` last when `/exit`
   ended the bridge. The exit status does not tell `/exit` from a stop: both

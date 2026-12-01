@@ -3,10 +3,10 @@ import threading
 import time
 
 import pytest
-from claude_rc import APIError, Event
+from claude_rc import APIError, Event, WorkerEvicted
 
 from codex_remote_control import bridge as bridge_module
-from codex_remote_control import workspace
+from codex_remote_control import translate, workspace
 from codex_remote_control.appserver import AppServerClosed, AppServerError
 from codex_remote_control.bridge import Bridge, Exited, ThreadClosed, session_title
 
@@ -1088,6 +1088,55 @@ def test_the_session_takes_the_threads_name(bridge):
 def test_a_closed_thread_ends_the_bridge(bridge):
     with pytest.raises(ThreadClosed):
         bridge._from_codex(note("thread/closed"))
+
+
+def told(bridge):
+    """What Codex's model was told of Remote Control, thread by thread: "on" or "off"."""
+    return [(p["threadId"], p["items"][0]["content"][0]["text"].split()[3]) for p in bridge.codex.sent("thread/inject_items")]
+
+
+@pytest.mark.parametrize("stop", [
+    KeyboardInterrupt(), Exited(), ThreadClosed(THREAD), WorkerEvicted("session_not_active", "archived"),
+])
+def test_codex_is_told_the_session_is_on_remote_control_until_the_bridge_stops(bridge, monkeypatch, stop):
+    """Its model has no other way to know the user may be on a phone."""
+    bridge.codex.messages = lambda: iter(())
+    monkeypatch.setattr(bridge, "_pump", lambda *_: None)
+    monkeypatch.setattr(bridge, "_serve", lambda: (_ for _ in ()).throw(stop))
+    with pytest.raises(type(stop)):
+        bridge.run()
+    assert told(bridge) == [(THREAD, "on"), (THREAD, "off")]
+    assert bridge.codex.sent("thread/inject_items")[0]["items"] == [translate.remote_control_note(True, files=False)]
+
+
+def test_the_note_offers_send_file_where_codex_has_it(bridge):
+    for status, files in ((None, True), ("connected", True), ("failed", False)):  # None: still starting
+        bridge.mcp = translate.mcp_servers([{"name": "context7", "runtimeStatus": "connected"},
+                                            {"name": "codex-rc", "runtimeStatus": status}])
+        assert bridge.sends_files is files
+    bridge.mcp = []  # `codex mcp add` never run
+    assert bridge.sends_files is False
+
+
+def test_a_note_codex_refuses_is_no_reason_to_stop(bridge):
+    bridge.codex.refuse.add("thread/inject_items")
+    bridge._tell_codex(on=True)  # a warning in the log, and the session carries on
+    bridge.codex.request = lambda *_, **__: (_ for _ in ()).throw(AppServerClosed("gone"))
+    bridge._tell_codex(on=False)  # nothing to tell, with Codex gone
+
+
+def test_clear_tells_the_thread_left_and_the_new_one(bridge):
+    bridge.codex.results["thread/start"] = NEW
+    bridge._from_controller(user("/clear"))
+    assert told(bridge) == [(THREAD, "off"), ("thr-2", "on")]
+
+
+def test_a_compaction_takes_the_note_with_it_and_codex_is_told_again(bridge):
+    bridge._from_controller(user("go on"))
+    bridge._from_codex(item("started", type="contextCompaction", id="c-1"))
+    assert told(bridge) == []
+    bridge._from_codex(item("completed", type="contextCompaction", id="c-1"))
+    assert told(bridge) == [(THREAD, "on")]
 
 
 def test_stopping_mid_turn_closes_what_the_app_shows_as_open(bridge):

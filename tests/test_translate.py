@@ -56,6 +56,17 @@ def test_attached_files_go_in_as_paths_and_images_as_images():
         {"type": "text", "text_elements": [], "text": "[Attached file: /up/b.pdf]\n[An attached file, c.csv, could not be fetched]"}]
 
 
+def test_the_model_is_told_of_remote_control_in_a_developer_note():
+    def said(note):
+        assert (note["type"], note["role"], note["content"][0]["type"]) == ("message", "developer", "input_text")
+        return note["content"][0]["text"]
+
+    on = said(translate.remote_control_note(True, files=True))
+    assert on.startswith("This session is on Remote Control:") and on.endswith("send it with send_file.")
+    assert "send_file" not in said(translate.remote_control_note(True, files=False))  # where Codex lacks it
+    assert said(translate.remote_control_note(False, files=True)).startswith("This session is off Remote Control:")
+
+
 # -- tool calls -------------------------------------------------------------------
 def test_shell_script_unwraps_the_shell_codex_runs_commands_in():
     assert translate.shell_script("/run/current-system/sw/bin/bash -lc 'date +%s\nprintf hi > hello.txt'") == (
