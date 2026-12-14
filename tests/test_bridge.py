@@ -1,4 +1,5 @@
 """The bridge between a recorded Codex app-server and a recorded worker seat."""
+import json
 import threading
 import time
 
@@ -60,10 +61,13 @@ class Worker:
         self.held = []  # the session's own events, newest first, as `list_events` answers
         self.files = {}  # what `download_file` has, by file uuid
         self.uploads = []  # how many events each upload carried
+        self.room = 32 * 1024 * 1024  # the most bytes an upload may be
 
     def send(self, *payloads, ephemeral=False):
         if len(payloads) > 100:
             raise APIError(400, "events: must contain no more than 100 item(s)", None)  # as claude.ai answers
+        if len(json.dumps(payloads)) > self.room:
+            raise APIError(413, "Request exceeds the maximum size", None)  # likewise
         self.uploads.append(len(payloads))
         self.log += [("ephemeral" if ephemeral else "event", p) for p in payloads]
         return {"has_subscribers": self.watched}
@@ -1196,6 +1200,42 @@ def test_a_long_turn_is_written_in_uploads_claude_ai_takes(bridge):
     bridge.backfill(new=True)
     assert max(bridge.worker.uploads) == 100
     assert len(bridge.worker.events()) == (1 + 150 + 1) + (1 + 229)  # the running turn's last message is still to come
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(3000)
+
+
+def test_a_picture_codex_looks_at_is_shown(bridge, tmp_path):
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(PNG)
+    looked = {"type": "imageView", "id": "view-1", "path": str(shot)}
+    bridge._from_codex(item("started", **looked))
+    bridge._from_codex(item("completed", **looked))
+    call, result = bridge.worker.events()
+    assert call["message"]["content"] == [{"type": "tool_use", "id": "view-1", "name": "Read", "input": {"file_path": str(shot)}}]
+    shown = result["message"]["content"][0]
+    assert shown["tool_use_id"] == "view-1" and shown["content"] == translate.picture(PNG)
+
+    # One that is gone by the time it is written, as in a turn from history, is said to be.
+    shot.unlink()
+    bridge.codex.results["thread/turns/list"] = {"data": [{**turn(1), "items": [looked]}]}
+    bridge.backfill(new=True)
+    assert "no longer there" in bridge.worker.events()[-2]["message"]["content"][0]["content"]
+
+
+def test_a_turn_of_pictures_is_written_in_uploads_claude_ai_takes(bridge, tmp_path, monkeypatch):
+    """claude.ai refuses an upload past 32 MiB, and a picture is written whole."""
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(PNG)
+    bridge.worker.room = 10_000  # two of these pictures, not three
+    monkeypatch.setattr(bridge_module, "_UPLOAD_BYTES", 9_000)
+    looks = [{"type": "imageView", "id": f"view-{n}", "path": str(shot)} for n in range(5)]
+    bridge.codex.results["thread/turns/list"] = {"data": [{**turn(1), "items": turn(1)["items"] + looks}]}
+    bridge.backfill(new=True)
+    assert len(bridge.worker.uploads) >= 3
+    written = bridge.worker.events()
+    assert [event["type"] for event in written] == ["user", "assistant"] + ["assistant", "user"] * 5 + ["result"]
+    assert all(event["message"]["content"][0]["content"] == translate.picture(PNG) for event in written[3:-1:2])
 
 
 def test_a_long_history_is_cut_to_the_latest_turns_it_has_room_for(bridge, monkeypatch):

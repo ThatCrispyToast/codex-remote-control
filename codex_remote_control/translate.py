@@ -6,16 +6,18 @@ permission prompts, a permission mode. These functions restate what Codex's
 app-server reports in those terms. They are pure: the bridge does the I/O.
 
 Tool calls take the names of Claude Code's own tools (`Bash`, `Write`, `Edit`,
-`WebSearch`, `TodoWrite`, `SendUserFile`) because the app draws those
-properly: a command as a command, an edit as a diff, a plan as a checklist, a
-file sent as a card.
+`Read`, `WebSearch`, `TodoWrite`, `SendUserFile`) because the app draws those
+properly: a command as a command, an edit as a diff, a picture looked at as
+that picture, a plan as a checklist, a file sent as a card.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import shlex
 import time
+from collections.abc import Callable
 
 from claude_rc import (
     Event,
@@ -30,6 +32,12 @@ from . import mcp
 # A tool's output past this many characters is cut: the app is for following
 # along, and one event has a size limit.
 _OUTPUT_LIMIT = 30_000
+# A picture past this many bytes is not shown. One is written into the
+# transcript whole, and everyone who opens the session loads it.
+PICTURE_BYTES = 5 * 1024 * 1024
+# Reads the file at a path, as far as a picture may go and a byte beyond, or
+# gives None for one that can't be read: the bridge's part.
+Look = Callable[[str], bytes | None]
 
 # Claude's permission modes as Codex settings: when to ask (the approval
 # policy), what may be touched (the sandbox), and who answers (the reviewer).
@@ -186,6 +194,34 @@ def sent(item: dict) -> dict | None:
     return delivered if isinstance(delivered, dict) and delivered.get("attachments") else None
 
 
+def _media_type(data: bytes) -> str | None:
+    """Which of the pictures the app draws a file is, by how it begins."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def picture(data: bytes | None) -> list[dict] | str:
+    """What looking at a picture shows for its result: the picture, as the
+    result of Claude Code's `Read` of one holds it, which the app draws under
+    the call. ``data`` is the file as it is now, None if it can't be read. One
+    that can't be shown gets a line saying why."""
+    if data is None:
+        return "The picture is no longer there to show."
+    if len(data) > PICTURE_BYTES:
+        return f"The picture is too large to show here: over {PICTURE_BYTES // 2**20} MB."
+    media_type = _media_type(data)
+    if media_type is None:
+        return "The picture is not a PNG, JPEG, GIF or WebP, so it can't be shown here."
+    return [{"type": "image", "source": {"type": "base64", "media_type": media_type, "data": base64.b64encode(data).decode()}}]
+
+
 def tool_calls(item: dict) -> list[dict]:
     """The `tool_use` blocks a thread item amounts to: one for a command, an
     MCP call or a web search, one per file for a patch, none for anything that
@@ -216,8 +252,9 @@ def tool_calls(item: dict) -> list[dict]:
     ]
 
 
-def tool_output(item: dict) -> tuple[str, bool]:
-    """A finished tool item's result text, and whether it failed."""
+def tool_output(item: dict, look: Look | None = None) -> tuple[str | list[dict], bool]:
+    """A finished tool item's result, and whether it failed: text, or the
+    picture Codex looked at, which ``look`` reads."""
     kind = item["type"]
     failed = item.get("status") in ("failed", "declined")
     if kind == "commandExecution":
@@ -242,13 +279,16 @@ def tool_output(item: dict) -> tuple[str, bool]:
     if kind == "collabAgentToolCall":
         said = [state.get("message") for state in (item.get("agentsStates") or {}).values()]
         return "\n\n".join(filter(None, said)), failed
+    if kind == "imageView":
+        return picture(look(item["path"]) if look else None), failed
     return "", failed
 
 
-def transcript(item: dict, model: str) -> list[dict]:
+def transcript(item: dict, model: str, look: Look | None = None) -> list[dict]:
     """A finished thread item as the transcript events it amounts to: a
     message, a thought, or a tool call followed by its result. Nothing for the
-    kinds of item the app has no way to show."""
+    kinds of item the app has no way to show. ``look`` reads a picture Codex
+    looked at, for the result to show."""
     kind = item["type"]
     if kind == "userMessage":
         return [{"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": typed(item["content"])}}]
@@ -274,7 +314,7 @@ def transcript(item: dict, model: str) -> list[dict]:
     calls = tool_calls(item)
     if not calls:
         return []
-    output, failed = tool_output(item)
+    output, failed = tool_output(item, look)
     results = (worker_tool_result(c["id"], output, is_error=failed, tool_use_result=sent(item)) for c in calls)
     return [worker_assistant(calls, model=model), *results]
 
@@ -288,7 +328,7 @@ def final(item: dict) -> bool:
     return item.get("phase") == "final_answer"
 
 
-def turn_transcript(items: list[dict], model: str) -> list[dict]:
+def turn_transcript(items: list[dict], model: str, look: Look | None = None) -> list[dict]:
     """A finished turn's items as transcript events. Codex reports a review's
     findings twice, as the item that ends the review and as a message of the
     turn: they are written once."""
@@ -296,7 +336,7 @@ def turn_transcript(items: list[dict], model: str) -> list[dict]:
     return [
         event for item in items
         if not (item["type"] == "exitedReviewMode" and item.get("review") in said)
-        for event in transcript(item, model)
+        for event in transcript(item, model, look)
     ]
 
 

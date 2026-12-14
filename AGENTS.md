@@ -161,6 +161,13 @@ what neither the README nor the code will tell you.
   it is put in place.
 - An item's `completedAtMs` is null until it is finished, in
   `thread/turns/list` too.
+- **A picture the model looks at is only a path** (0.172.0). `view_image` is
+  an `imageView` item: its id and the picture's `path`, made absolute
+  whatever the model gave. Nothing of the picture is in it, in
+  `thread/turns/list` either, and it is reported started and completed in
+  the same instant. So the bridge reads the file itself, as it is when the
+  item is written. A PNG of 6.6 MB was reported as looked at, and the model
+  said it had not seen it.
 
 ## What claude.ai expects
 
@@ -218,13 +225,23 @@ what neither the README nor the code will tell you.
   image"), so claude-rc-api sends any other picture as a plain file.
 - Attached files arrive as `file_attachments` on the user message, to be
   fetched with the account's login (`download_file`).
+- **A picture in a tool's result is drawn**, whatever the tool: an `image`
+  block (`source: {type: "base64", media_type, data}`) in the `tool_result`'s
+  `content`, which is how Claude Code's `Read` of a picture answers. PNG,
+  JPEG, GIF and WebP draw, one of 12.5 MB too. Claude Code's
+  `tool_use_result` beside it (`{type: "image", file: {base64: "", type,
+  originalSize, dimensions}}`) is not needed. `Read`s in a row fold into
+  "Read N files", with a thumbnail for each picture that opens it. A `Read`'s
+  row opens the file viewer on its path, so a result that is text goes unseen.
+  Seen on the web, not in the phone apps.
 - "Always allow" shows on a card only for a `permission_suggestions` rule
   with a `ruleContent`, which in practice means a command. The card says it
   "lasts for this session", whatever the rule's `destination`.
 - An upload to the session takes at most 100 events, or claude.ai answers
   400 ("events: must contain no more than 100 item(s)"). A Codex turn left to
   work for hours holds a thousand items, so the bridge splits its uploads and
-  backfills by items as well as turns.
+  backfills by items as well as turns. It takes at most 32 MiB too, whatever
+  it holds (413, `request_too_large`), which a few pictures come to.
 - An `AskUserQuestion` card always adds an "Other" box, and what is typed
   there comes back in `answers` as the answer's text, as a label would.
 - `system/informational` is not drawn. A notice has to be an assistant

@@ -27,7 +27,8 @@ Open the link it prints, or pick the session under **Remote Control** in Claude.
 - Commands, edits and approval requests in the chat, and Codex's questions to
   answer there
 - Changes and Files panels, `@` file mentions, attachments, `/btw` side questions
-- Files from Codex in the chat, to open or download
+- Files from Codex in the chat, to open or download, and the pictures it looks
+  at
 - Slash commands: a fresh thread, ending the session, model, reasoning effort,
   Fast mode, compaction, review, background terminals
 - Terminal and Claude on the same thread at once
@@ -158,6 +159,9 @@ Approval cards offer **Deny** and **Allow once**. A command's card adds
 - **Stop** ends the turn, but a shell command already running can carry on.
   `/stop` ends the ones Codex put in background terminals.
 - Claude's `/skills` and `/mcp` open Claude's own settings, not Codex's.
+- A picture Codex looks at shows in the chat if it is a PNG, JPEG, GIF or WebP
+  of up to 5 MiB. Codex reports only where it is, so a turn from before the
+  session shows the file as it is now.
 - **Changes** needs a checkout of a GitHub repository.
 - MCP forms with text fields have to be answered in the Codex terminal.
 - No rewind, file undo, forks, or adding MCP servers from Claude.

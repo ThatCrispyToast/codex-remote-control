@@ -12,13 +12,14 @@ connections feed, so the handlers below share state without locks.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any, ClassVar
 
 import httpx
@@ -76,8 +77,11 @@ _FAST, _STANDARD = "priority", "default"
 # second number allows. A turn left to work for hours can hold a thousand.
 _BACKFILL_TURNS = 30
 _BACKFILL_ITEMS = 1000
-# The most events claude.ai takes in one upload.
+# The most events claude.ai takes in one upload, and the most bytes the bridge
+# puts in one. claude.ai refuses a request past 32 MiB, and a turn can hold
+# several pictures.
 _UPLOAD_EVENTS = 100
+_UPLOAD_BYTES = 24 * 1024 * 1024
 # The largest file the app may attach to a message.
 _ATTACHMENT_BYTES = 25 * 1024 * 1024
 # How far back a session's events are searched for the last turn written to it.
@@ -132,6 +136,33 @@ def _latest(turns: list[dict], items: int) -> list[dict]:
             break
         kept.append(turn)
     return kept
+
+
+def _uploads(payloads: Iterable[dict]) -> Iterator[list[dict]]:
+    """``payloads`` in order, in the uploads claude.ai takes: so many events
+    to each, and so many bytes."""
+    upload: list[dict] = []
+    size = 0
+    for payload in payloads:
+        weight = len(json.dumps(payload))
+        if upload and (len(upload) == _UPLOAD_EVENTS or size + weight > _UPLOAD_BYTES):
+            yield upload
+            upload, size = [], 0
+        upload.append(payload)
+        size += weight
+    if upload:
+        yield upload
+
+
+def _look(path: str) -> bytes | None:
+    """The file a picture Codex looked at is in, as it is now, for the
+    transcript to show: as much of it as a picture may be and a byte beyond,
+    which says it is too large. None if it can't be read."""
+    try:
+        with open(path, "rb") as file:
+            return file.read(translate.PICTURE_BYTES + 1)
+    except OSError:
+        return None
 
 
 class ThreadClosed(Exception):
@@ -360,7 +391,7 @@ class Bridge:
             if turn["status"] == "inProgress":
                 self._write_running(turn)
                 continue
-            events = translate.turn_transcript(turn["items"], self.model)
+            events = translate.turn_transcript(turn["items"], self.model, _look)
             if events:
                 done = worker_result(duration_ms=turn.get("durationMs") or 0, **{TURN_FIELD: turn["id"]})
                 self._send(*events, done)
@@ -392,7 +423,7 @@ class Bridge:
         events = []
         for item in items:
             if item.get("status") != "inProgress":
-                events += translate.transcript(item, self.model)
+                events += translate.transcript(item, self.model, _look)
                 self.written.add(item["id"])
             elif calls := translate.tool_calls(item):
                 self.calls[item["id"]] = calls
@@ -426,8 +457,8 @@ class Bridge:
         note whether anyone is watching. With something to write, the model
         is no longer just thinking."""
         self._hush()
-        for start in range(0, len(payloads), _UPLOAD_EVENTS):
-            self.watched = self.worker.send(*payloads[start:start + _UPLOAD_EVENTS]).get("has_subscribers", True)
+        for upload in _uploads(payloads):
+            self.watched = self.worker.send(*upload).get("has_subscribers", True)
 
     # -- what the session says about itself ----------------------------------
     @property
@@ -995,7 +1026,7 @@ class Bridge:
         if kind == "exitedReviewMode":
             self.review = item.get("review")  # written when the turn ends, unless a message says it first
             return
-        events = translate.transcript(item, self.model)
+        events = translate.transcript(item, self.model, _look)
         if self.calls.pop(item["id"], None):
             events = events[1:]  # the call itself went out as it started
         if kind == "agentMessage":

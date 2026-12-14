@@ -1,4 +1,6 @@
 """Codex's vocabulary restated in Claude Code's."""
+import base64
+
 import pytest
 from claude_rc import Event
 
@@ -145,9 +147,38 @@ def test_a_file_codex_sends_is_claudes_send_user_file():
     assert "tool_use_result" not in translate.transcript(other, "gpt-x")[1]
 
 
-def test_codexs_other_tools_take_the_nearest_claude_name():
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(8)
+
+
+def test_a_picture_codex_looked_at_is_a_read_that_shows_it():
     viewed = {"type": "imageView", "id": "i", "path": "/w/shot.png"}
-    assert translate.tool_calls(viewed)[0]["name"] == "Read" and translate.tool_calls(viewed)[0]["input"] == {"file_path": "/w/shot.png"}
+    call, result = translate.transcript(viewed, "gpt-x", {"/w/shot.png": PNG}.get)
+    assert call["message"]["content"] == [{"type": "tool_use", "id": "i", "name": "Read", "input": {"file_path": "/w/shot.png"}}]
+    shown = result["message"]["content"][0]
+    assert (shown["tool_use_id"], shown["is_error"]) == ("i", False)
+    assert shown["content"] == [{"type": "image", "source": {  # as Claude Code's Read of a picture answers
+        "type": "base64", "media_type": "image/png", "data": base64.b64encode(PNG).decode()}}]
+
+
+@pytest.mark.parametrize(("data", "media_type"), [
+    (PNG, "image/png"), (b"\xff\xd8\xff\xe0JFIF", "image/jpeg"), (b"GIF89a....", "image/gif"), (b"RIFF\x10\0\0\0WEBPVP8 ", "image/webp"),
+])
+def test_a_picture_is_known_by_how_its_file_begins(data, media_type):
+    assert translate.picture(data)[0]["source"]["media_type"] == media_type
+
+
+def test_a_picture_that_cant_be_shown_says_why():
+    assert "no longer there" in translate.picture(None)
+    assert translate.picture(PNG + bytes(translate.PICTURE_BYTES - len(PNG)))[0]["type"] == "image"  # the largest shown
+    assert "too large" in translate.picture(PNG + bytes(translate.PICTURE_BYTES))
+    assert "not a PNG" in translate.picture(b"<svg xmlns='http://www.w3.org/2000/svg'/>")
+    assert "not a PNG" in translate.picture(b"RIFF\x10\0\0\0WAVEfmt ")
+    # with nothing to read it by, as with a file that is gone
+    said = translate.transcript({"type": "imageView", "id": "i", "path": "/w/shot.png"}, "gpt-x")[1]["message"]["content"][0]
+    assert "no longer there" in said["content"] and said["is_error"] is False
+
+
+def test_codexs_other_tools_take_the_nearest_claude_name():
     dynamic = {"type": "dynamicToolCall", "id": "d", "namespace": "browser", "tool": "open", "arguments": {"url": "x"},
                "status": "completed", "success": False, "contentItems": [{"type": "inputText", "text": "404"}]}
     assert translate.tool_calls(dynamic)[0]["name"] == "browser__open"
