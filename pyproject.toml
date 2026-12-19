@@ -4,7 +4,8 @@ dynamic = ["version"]
 description = "Steer a Codex session from claude.ai/code and the Claude apps, as a Claude Code Remote Control session"
 readme = "README.md"
 requires-python = ">=3.10"
-license = { text = "MIT" }
+license = "LicenseRef-MITNC-1.0"
+license-files = ["LICENSE"]
 authors = [{ name = "Aniket Chadalavada" }]
 keywords = ["codex", "claude", "claude-code", "remote-control", "unofficial"]
 dependencies = [

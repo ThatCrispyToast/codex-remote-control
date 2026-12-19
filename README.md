@@ -196,4 +196,4 @@ Protocol notes and testing against the real services @ [AGENTS.md](AGENTS.md)
 
 ## License
 
-MIT. Not affiliated with OpenAI or Anthropic.
+[MITNC-1.0](LICENSE) (MIT + NO CLAUDE). Not affiliated with OpenAI or Anthropic.
